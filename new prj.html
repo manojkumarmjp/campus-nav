@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Campus Navigator • AR + Map + Events</title>
+
+  <!-- Fonts -->
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;700&display=swap" rel="stylesheet">
+
+  <!-- Leaflet & Routing -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet-routing-machine@3.2.12/dist/leaflet-routing-machine.css"/>
+  <script src="https://unpkg.com/leaflet-routing-machine@3.2.12/dist/leaflet-routing-machine.min.js"></script>
+
+  <!-- A-Frame + AR.js (marker-based AR using the built-in "hiro" marker) -->
+  <script src="https://aframe.io/releases/1.5.0/aframe.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/ar.js@3.4.4/aframe/build/aframe-ar.min.js"></script>
+
+  <!-- Icons -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@2.47.0/tabler-icons.min.css">
+
+  <style>
+    :root{
+      --bg:#0b1220;         /* page background */
+      --panel:#0f172a;      /* card background */
+      --muted:#1e293b;      /* subtle borders */
+      --primary:#22d3ee;    /* cyan */
+      --accent:#a78bfa;     /* violet */
+      --text:#e2e8f0;       /* light text */
+      --success:#34d399;    /* green */
+      --warning:#fbbf24;    /* amber */
+      --radius:16px;
+      --shadow:0 10px 30px rgba(0,0,0,.35);
+    }
+    *{box-sizing:border-box}
+    body{
+      margin:0; font-family:Poppins,system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,Cantarell; color:var(--text); background:radial-gradient(1200px 600px at 80% -10%, rgba(167,139,250,.25), transparent 60%), radial-gradient(800px 400px at 10% -20%, rgba(34,211,238,.18), transparent 60%), var(--bg);
+      min-height:100svh; overflow-x:hidden;
+    }
+    header{
+      position:sticky; top:0; z-index:20; backdrop-filter:saturate(140%) blur(8px);
+      background:linear-gradient(180deg, rgba(15,23,42,.85), rgba(15,23,42,.55)); border-bottom:1px solid var(--muted);
+    }
+    .nav{max-width:1200px; margin:auto; display:flex; align-items:center; gap:16px; padding:14px 16px}
+    .brand{display:flex; gap:10px; align-items:center; font-weight:700; letter-spacing:.5px}
+    .chip{padding:.35rem .7rem; border:1px solid var(--muted); border-radius:999px; font-size:.8rem; opacity:.8}
+    .tabs{margin-left:auto; display:flex; gap:8px; flex-wrap:wrap}
+    .tab{padding:.55rem .9rem; border:1px solid var(--muted); border-radius:999px; cursor:pointer; user-select:none; transition:.2s; display:flex; align-items:center; gap:.5rem}
+    .tab.active{border-color:transparent; background:linear-gradient(135deg, rgba(34,211,238,.18), rgba(167,139,250,.18)); box-shadow:var(--shadow)}
+
+    main{max-width:1200px; margin:20px auto; padding:0 16px 64px; display:grid; grid-template-columns: 1.2fr .8fr; gap:18px}
+    @media (max-width: 980px){ main{grid-template-columns:1fr;}}
+
+    .card{background:linear-gradient(180deg, rgba(255,255,255,.02), rgba(255,255,255,.01)); border:1px solid var(--muted); border-radius:var(--radius); box-shadow:var(--shadow); overflow:hidden}
+    .card header{position:relative; top:unset; background:none; border:0}
+    .card-title{display:flex; align-items:center; gap:.6rem; padding:14px 16px; border-bottom:1px dashed var(--muted); background:linear-gradient(180deg, rgba(34,211,238,.08), transparent)}
+    .card-content{padding:14px 16px}
+    .controls{display:flex; flex-wrap:wrap; gap:10px; align-items:center}
+
+    .input, select, button{background:#0b1220; border:1px solid var(--muted); color:var(--text); border-radius:12px; padding:.65rem .8rem; outline:none; font:inherit}
+    .input:focus, select:focus{border-color:var(--primary); box-shadow:0 0 0 3px rgba(34,211,238,.2)}
+    button{cursor:pointer; background:linear-gradient(135deg, rgba(34,211,238,.16), rgba(167,139,250,.16))}
+    button.primary{background:linear-gradient(135deg, rgba(34,211,238,.35), rgba(167,139,250,.35)); border-color:transparent}
+
+    #map{height:52vh; min-height:360px; width:100%; border-radius:12px; overflow:hidden}
+
+    .poi-list{display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:8px}
+    @media (max-width:640px){.poi-list{grid-template-columns:1fr}}
+    .poi{display:flex; gap:10px; align-items:center; padding:.6rem .7rem; border:1px dashed var(--muted); border-radius:12px}
+    .poi .name{font-weight:600}
+
+    .toast{position:fixed; right:14px; bottom:14px; max-width:340px; background:#0b1220; border:1px solid var(--muted); border-left:6px solid var(--primary); border-radius:12px; padding:.8rem 1rem; box-shadow:var(--shadow); display:none; z-index:40}
+
+    /* AR area */
+    .ar-wrap{border-radius:12px; overflow:hidden; border:1px solid var(--muted)}
+    .ar-hint{font-size:.9rem; opacity:.85; margin:.5rem 0 0}
+
+    .footer-note{opacity:.7; font-size:.85rem; text-align:center; margin-top:8px}
+  </style>
+</head>
+<body>
+  <header>
+    <div class="nav">
+      <div class="brand"><i class="ti ti-route"></i> Campus Navigator <span class="chip">AR • Beta</span></div>
+      <div class="tabs">
+        <div class="tab active" data-panel="map"><i class="ti ti-map"></i> Map</div>
+        <div class="tab" data-panel="ar"><i class="ti ti-augmented-reality"></i> AR</div>
+        <div class="tab" data-panel="events"><i class="ti ti-bell"></i> Events</div>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- Left: Map + AR panels -->
+    <section class="card" id="panel-map">
+      <div class="card-title"><i class="ti ti-map-pin"></i> Interactive Map & Navigation</div>
+      <div class="card-content">
+        <div class="controls" style="margin-bottom:10px">
+          <select id="startSelect" title="Start">
+            <option value="">Start: Use my location</option>
+          </select>
+          <select id="endSelect" title="Destination"></select>
+          <button class="primary" id="routeBtn"><i class="ti ti-navigation"></i> Route</button>
+          <button id="clearBtn"><i class="ti ti-eraser"></i> Clear</button>
+        </div>
+        <div id="map"></div>
+        <p class="footer-note">Tip: Allow location for better routing. You can add your own campus coordinates in the code (POIS array).</p>
+      </div>
+    </section>
+
+    <section class="card" id="panel-ar" style="display:none">
+      <div class="card-title"><i class="ti ti-augmented-reality"></i> Augmented Reality Wayfinding</div>
+      <div class="card-content">
+        <div class="ar-wrap">
+          <!--
+            AR.js marker-based AR using the built-in "hiro" marker.
+            Print or show the HIRO marker on another screen: https://jeromeetienne.github.io/AR.js/data/images/HIRO.jpg
+          -->
+          <a-scene
+            vr-mode-ui="enabled:false"
+            embedded
+            renderer="logarithmicDepthBuffer:true; antialias:true"
+            arjs="sourceType: webcam; debugUIEnabled:false;">
+            <a-assets>
+              <!-- Simple arrow built from primitives; no external model needed -->
+            </a-assets>
+
+            <a-marker preset="hiro">
+              <!-- Direction arrow -->
+              <a-box position="0 0.1 0" depth="0.8" height="0.05" width="0.15" color="#22d3ee"></a-box>
+              <a-cone position="0 0.23 -0.4" radius-bottom="0.12" radius-top="0" height="0.25" rotation="-90 0 0" color="#a78bfa"></a-cone>
+              <!-- Dynamic destination label updated from the map panel selection -->
+              <a-entity id="ar-destination" text="value: Destination; align:center; color:#e2e8f0; width:1.4" position="0 0.5 0"></a-entity>
+            </a-marker>
+
+            <a-entity camera></a-entity>
+          </a-scene>
+        </div>
+        <p class="ar-hint">Show a <strong>HIRO marker</strong> to your camera to see the arrow and destination label. The label follows the destination you pick in the Map tab.</p>
+      </div>
+    </section>
+
+    <!-- Right: Events & Notifications -->
+    <aside class="card" id="panel-events" style="grid-row: span 2">
+      <div class="card-title"><i class="ti ti-bell"></i> Campus Events & Notifications</div>
+      <div class="card-content">
+        <form id="eventForm" class="controls" onsubmit="return false;" style="margin-bottom:12px">
+          <input class="input" id="eventTitle" placeholder="Event title (e.g., Tech Talk)" required>
+          <input class="input" id="eventTime" type="datetime-local" required>
+          <button class="primary" id="addEventBtn"><i class="ti ti-plus"></i> Add</button>
+        </form>
+        <div id="eventsList"></div>
+        <p class="footer-note">Notifications use the Web Notifications API. Grant permission when prompted. If blocked, you will still see in-app toasts.</p>
+      </div>
+    </aside>
+  </main>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    // --------------------------
+    // Campus data (edit me!)
+    // --------------------------
+    const CAMPUS_CENTER = [13.0827, 80.2707]; // Default: Chennai, IN. Replace with your campus center.
+
+    const POIS = [
+      { id:'gate', name:'Main Gate',        coords:[13.0827, 80.2707] },
+      { id:'lib',  name:'Central Library',  coords:[13.0838, 80.2723] },
+      { id:'adm',  name:'Admin Block',      coords:[13.0818, 80.2710] },
+      { id:'lab',  name:'Computer Lab',     coords:[13.0832, 80.2693] },
+      { id:'cafe', name:'Cafeteria',        coords:[13.0812, 80.2729] },
+      { id:'aud',  name:'Auditorium',       coords:[13.0846, 80.2705] }
+    ];
+
+    // --------------------------
+    // Tabs
+    // --------------------------
+    const tabs = document.querySelectorAll('.tab');
+    const mapPanel = document.getElementById('panel-map');
+    const arPanel  = document.getElementById('panel-ar');
+    const eventsPanel = document.getElementById('panel-events');
+    tabs.forEach(t => t.addEventListener('click', () => {
+      tabs.forEach(s => s.classList.remove('active'));
+      t.classList.add('active');
+      const which = t.dataset.panel;
+      mapPanel.style.display   = which==='map' ? 'block' : 'none';
+      arPanel.style.display    = which==='ar' ? 'block' : 'none';
+      eventsPanel.style.display= 'block'; // keep events visible on the right
+    }));
+
+    // --------------------------
+    // Toast helper
+    // --------------------------
+    const toast = (msg, type='info') => {
+      const el = document.getElementById('toast');
+      el.innerHTML = msg;
+      el.style.borderLeftColor = type==='success' ? 'var(--success)' : type==='warn' ? 'var(--warning)' : 'var(--primary)';
+      el.style.display = 'block';
+      clearTimeout(el._h); el._h = setTimeout(()=> el.style.display='none', 4500);
+    }
+
+    // --------------------------
+    // Map + Routing
+    // --------------------------
+    let map, userMarker, routingControl;
+
+    function initMap(){
+      map = L.map('map');
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 20,
+        attribution: '&copy; OpenStreetMap contributors'
+      }).addTo(map);
+
+      // Fit to campus
+      const bounds = L.latLngBounds(POIS.map(p=>p.coords));
+      if(bounds.isValid()) map.fitBounds(bounds.pad(0.2)); else map.setView(CAMPUS_CENTER, 17);
+
+      // Mark POIs
+      POIS.forEach(p=>{
+        L.marker(p.coords).addTo(map).bindPopup(`<b>${p.name}</b>`);
+      });
+
+      // Populate selects
+      const startSel = document.getElementById('startSelect');
+      const endSel = document.getElementById('endSelect');
+      POIS.forEach(p=>{
+        const o1 = document.createElement('option'); o1.value = p.id; o1.textContent = `Start: ${p.name}`; startSel.appendChild(o1);
+        const o2 = document.createElement('option'); o2.value = p.id; o2.textContent = p.name; endSel.appendChild(o2);
+      });
+
+      // Try geolocation for user marker
+      if(navigator.geolocation){
+        navigator.geolocation.getCurrentPosition(pos=>{
+          const ll = [pos.coords.latitude, pos.coords.longitude];
+          userMarker = L.marker(ll, {title:'You'}).addTo(map).bindPopup('<b>Your location</b>');
+        }, ()=>{/* ignore */}, {enableHighAccuracy:true, timeout:5000});
+      }
+    }
+
+    function getCoordsById(id){ return POIS.find(p=>p.id===id)?.coords || null; }
+
+    function makeRoute(){
+      const startSel = document.getElementById('startSelect');
+      const endSel = document.getElementById('endSelect');
+      if(!endSel.value){ toast('Select a destination.', 'warn'); return; }
+
+      // Start: user location or selected POI
+      let start;
+      const selStartId = startSel.value;
+      if(selStartId){ start = getCoordsById(selStartId); }
+      else if(userMarker){ start = [userMarker.getLatLng().lat, userMarker.getLatLng().lng]; }
+      else { toast('Using campus center as start (location off).', 'warn'); start = CAMPUS_CENTER; }
+
+      const dest = getCoordsById(endSel.value);
+      if(!dest){ toast('Invalid destination.', 'warn'); return; }
+
+      // Update AR label with the chosen destination name
+      const name = POIS.find(p=>p.id===endSel.value)?.name || 'Destination';
+      const arLabel = document.getElementById('ar-destination');
+      if(arLabel) arLabel.setAttribute('text', `value:${name}; align:center; color:#e2e8f0; width:1.6`);
+
+      // Clear previous routing
+      if(routingControl){ map.removeControl(routingControl); routingControl = null; }
+
+      routingControl = L.Routing.control({
+        waypoints: [ L.latLng(start[0], start[1]), L.latLng(dest[0], dest[1]) ],
+        lineOptions: { addWaypoints:false, styles:[{opacity:0.9, weight:6}] },
+        routeWhileDragging:false, showAlternatives:false, collapsible:true,
+        createMarker: (i, wp) => L.marker(wp.latLng, { draggable:false })
+      }).addTo(map);
+
+      toast(`Routing to <b>${name}</b>…`, 'success');
+    }
+
+    function clearRoute(){
+      if(routingControl){ map.removeControl(routingControl); routingControl=null; }
+      toast('Route cleared.');
+    }
+
+    // --------------------------
+    // Events + Notifications
+    // --------------------------
+    const events = []; // {id, title, when, timeoutId}
+
+    async function ensureNotificationPermission(){
+      if(!('Notification' in window)) { toast('Notifications not supported by your browser.', 'warn'); return false; }
+      let perm = Notification.permission;
+      if(perm === 'default') perm = await Notification.requestPermission();
+      return perm === 'granted';
+    }
+
+    function renderEvents(){
+      const wrap = document.getElementById('eventsList');
+      if(!events.length){ wrap.innerHTML = '<p style="opacity:.7">No events yet. Add one above.</p>'; return; }
+      wrap.innerHTML = events.map(e=>{
+        const t = new Date(e.when).toLocaleString();
+        return `<div class="poi" data-id="${e.id}">
+          <i class="ti ti-calendar-event"></i>
+          <div style="flex:1">
+            <div class="name">${e.title}</div>
+            <div style="opacity:.75; font-size:.9rem">${t}</div>
+          </div>
+          <button onclick="cancelEvent('${e.id}')"><i class="ti ti-x"></i> Remove</button>
+        </div>`
+      }).join('');
+    }
+
+    function scheduleEventNotification(ev){
+      const delay = ev.when - Date.now();
+      if(delay <= 0){ toast('Event time is in the past. Pick a future time.', 'warn'); return; }
+      ev.timeoutId = setTimeout(async ()=>{
+        const ok = await ensureNotificationPermission();
+        const body = `${new Date(ev.when).toLocaleTimeString()} — ${ev.title}`;
+        if(ok){ new Notification('Campus Event Reminder', { body, icon: 'data:image/svg+xml,<svg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 24 24\'><text y=\'20\' font-size=\'20\'>⏰</text></svg>' }); }
+        else { toast(`<b>Reminder:</b> ${body}`, 'warn'); }
+      }, Math.min(delay, 2**31-1)); // limit for setTimeout
+    }
+
+    function cancelEvent(id){
+      const idx = events.findIndex(e=>e.id===id);
+      if(idx>-1){
+        const [ev] = events.splice(idx,1);
+        if(ev.timeoutId) clearTimeout(ev.timeoutId);
+        renderEvents();
+        toast('Event removed.', 'success');
+      }
+    }
+
+    document.getElementById('addEventBtn').addEventListener('click', async ()=>{
+      const title = document.getElementById('eventTitle').value.trim();
+      const whenStr = document.getElementById('eventTime').value;
+      if(!title || !whenStr){ toast('Enter a title and date/time.', 'warn'); return; }
+      const when = new Date(whenStr).getTime();
+      const ev = { id: crypto.randomUUID(), title, when, timeoutId: null };
+      events.push(ev);
+      renderEvents();
+      scheduleEventNotification(ev);
+      document.getElementById('eventForm').reset();
+      toast('Event added and notification scheduled.', 'success');
+    });
+
+    // --------------------------
+    // Service Worker (optional, for better notification reliability if expanded later)
+    // --------------------------
+    if('serviceWorker' in navigator){
+      // Minimal SW via Blob URL
+      const swCode = `self.addEventListener('install', e=>self.skipWaiting()); self.addEventListener('activate', e=>clients.claim());`;
+      const blob = new Blob([swCode], {type:'text/javascript'});
+      const swUrl = URL.createObjectURL(blob);
+      navigator.serviceWorker.register(swUrl).catch(()=>{});
+    }
+
+    // --------------------------
+    // Wire up UI
+    // --------------------------
+    document.getElementById('routeBtn').addEventListener('click', makeRoute);
+    document.getElementById('clearBtn').addEventListener('click', clearRoute);
+
+    // Init
+    initMap();
+  </script>
+</body>
+</html>
